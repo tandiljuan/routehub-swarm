@@ -1,0 +1,9 @@
+FROM alpine
+
+RUN echo ">>> Starting Alpine packages installation..." \
+    && apk update \
+    && apk add --no-cache \
+        git \
+        openssh-client \
+    && echo ">>> Alpine packages installation completed."
+
