@@ -1,0 +1,69 @@
+#!/bin/bash -ex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Load Environment Variables
+
+set -a
+source "/tmp/${DISPATCH_ID}/.env"
+set +a
+
+printenv | sort
+
+# --------------------------------------
+# Create DB network
+
+count=$(docker network ls | grep $RH_DB_STACK_NET | wc -l)
+
+if [[ $count -eq 0 ]]; then
+    docker network create \
+        --driver overlay \
+        --attachable \
+        $RH_DB_STACK_NET
+    _=">> Network created: '${RH_DB_STACK_NET}'"
+fi
+
+# --------------------------------------
+# Pull DB container image
+
+count=$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep $RH_DB_IMAGE | wc -l)
+
+if [[ $count -eq 0 ]]; then
+    docker pull $RH_DB_IMAGE
+    _=">> Image pulled: '${RH_DB_IMAGE}'"
+fi
+
+# --------------------------------------
+# Deploy DB Swarm Stack
+
+state=$(docker stack ps $RH_DB_STACK_NAME --format '{{.CurrentState}}' | head -n1 | cut -d' ' -f1)
+
+if [[ "${state}" != 'Running' ]]; then
+    RH_ENV=$REPO_ENV \
+    NETWORK_DATABASE=$RH_DB_STACK_NET \
+    SECRET_POSTGRES_DB=rh_${REPO_ENV}_db_name \
+    SECRET_POSTGRES_USER=rh_${REPO_ENV}_db_user \
+    SECRET_POSTGRES_PASS=rh_${REPO_ENV}_db_pass \
+    docker stack deploy \
+        $STACK_DEPLOY_ARG_DETACH \
+        --compose-file $STACK_FILES_PATH/rh_db.yaml \
+        $RH_DB_STACK_NAME
+fi
+
+# --------------------------------------
+# Wait up to 60" for the DB to be up and running
+
+script=$(cat <<EOF
+for i in \$(seq 1 30); do
+    pg_isready --host ${RH_DB_HOST} --quiet && echo ' [OK]' && exit 0
+    echo -n '.' && sleep 2
+done; echo ' [ERROR]'; exit 1
+EOF
+)
+
+docker run -i --rm \
+    --name "db_test_${DISPATCH_ID}" \
+    --network $RH_DB_STACK_NET \
+    --entrypoint /bin/sh \
+    $RH_DB_IMAGE \
+    -eu -c "${script}"
