@@ -1,0 +1,70 @@
+#!/bin/bash -Eex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Load Environment Variables
+
+set -a
+source "/tmp/${DISPATCH_ID}/.env"
+set +a
+
+printenv | sort
+
+# --------------------------------------
+# Error Handling & Cleanup
+
+cleanup() {
+    _=">> CLEANING UP..."
+    # Remove stack, container and volume
+    #[[ -n $(docker stack ls --format '{{.Name}}' | grep "${RH_DB_MIGRATION_STACK_NAME}") ]] \
+    #    && docker stack rm "${RH_DB_MIGRATION_STACK_NAME}" && sleep 5
+    [[ -n $(docker ps -qf "name=${WORKSPACE_CONTAINER}") ]] \
+        && docker rm -f "${WORKSPACE_CONTAINER}"
+    [[ -n $(docker volume ls -qf "name=${WORKSPACE_VOLUME}") ]] \
+        && docker volume rm -f "${WORKSPACE_VOLUME}"
+}
+
+die() {
+    local code=$?
+    _=">> ERROR: (LINE ${1} | ERROR CODE ${code})"
+    exit $code
+}
+
+trap 'cleanup' EXIT
+trap 'die $LINENO' ERR
+
+# --------------------------------------
+
+# Run webdav container
+docker run --rm -d \
+    --name "${WORKSPACE_CONTAINER}" \
+    --network "${RH_DB_STACK_NET}" \
+    --volume "${WORKSPACE_VOLUME}:/data" \
+    sigoden/dufs \
+    /data --bind 0.0.0.0 --port 80 --allow-all
+
+# Run migration stack/service
+RH_ENV=$REPO_ENV \
+DB_NETWORK="${RH_DB_STACK_NET}" \
+DB_HOST="${RH_DB_HOST}" \
+DB_NAME_SECRET="rh_${REPO_ENV}_db_name" \
+DB_USER_SECRET="rh_${REPO_ENV}_db_user" \
+DB_PASS_SECRET="rh_${REPO_ENV}_db_pass" \
+WEBDAV_CONTAINER="${WORKSPACE_CONTAINER}" \
+RUN_ID="${DISPATCH_ID}" \
+docker stack deploy \
+    $STACK_DEPLOY_ARG_DETACH \
+    --compose-file $STACK_FILES_PATH/rh_db_migration.yaml \
+    $RH_DB_MIGRATION_STACK_NAME
+
+# Wait until the migration ends
+/bin/bash -eu -c "$(cat <<EOF
+state=''
+for i in \$(seq 1 30); do
+    echo -n '.' && sleep 2
+    state=\$(docker service ps $RH_DB_MIGRATION_SERVICE --format '{{.CurrentState}}' | head -n1 | cut -d' ' -f1)
+    [ "\${state}" = "Failed" ] && echo ' [ERROR]' && failed_migration
+    [ "\${state}" = "Complete" ] && echo ' [OK]' && exit 0
+done; echo " [ERROR] (STATE: '\${state}')"; unmanaged_migration_state
+EOF
+)"
