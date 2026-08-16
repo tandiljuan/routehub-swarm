@@ -1,0 +1,104 @@
+version: "3.8"
+
+networks:
+  rh_database:
+    external: true
+    name: ${DB_SWARM_NETWORK}
+  rh_proxy:
+    external: true
+    name: ${HTTP_PROXY_SWARM_NETWORK}
+
+secrets:
+  rh_api_auth:
+    external: true
+    name: ${SECRET_API_AUTH}
+  rh_postgres_user:
+    external: true
+    name: ${SECRET_POSTGRES_USER}
+  rh_postgres_pass:
+    external: true
+    name: ${SECRET_POSTGRES_PASS}
+  rh_postgres_db:
+    external: true
+    name: ${SECRET_POSTGRES_DB}
+  rh_engine_host:
+    external: true
+    name: ${SECRET_ENGINE_HOST}
+  rh_engine_port:
+    external: true
+    name: ${SECRET_ENGINE_PORT}
+  rh_engine_auth:
+    external: true
+    name: ${SECRET_ENGINE_AUTH}
+
+services:
+
+  fastapi:
+
+    image: ${API_IMAGE_URI}
+
+    networks:
+      rh_database:
+        aliases: &aliases-api
+          - api.${RH_ENV}.rh
+          - fastapi.api.${RH_ENV}.rh
+      rh_proxy:
+        aliases: *aliases-api
+
+    secrets:
+      - source: rh_api_auth
+        target: rh_auth.txt
+      - source: rh_postgres_user
+        target: db_user.txt
+      - source: rh_postgres_pass
+        target: db_pass.txt
+      - source: rh_postgres_db
+        target: db_name.txt
+      - source: rh_engine_host
+        target: ng_host.txt
+      - source: rh_engine_port
+        target: ng_port.txt
+      - source: rh_engine_auth
+        target: ng_auth.txt
+
+    environment:
+      RH_AUTH_FILE: /run/secrets/rh_auth.txt
+      DB_USER_FILE: /run/secrets/db_user.txt
+      DB_PASS_FILE: /run/secrets/db_pass.txt
+      DB_NAME_FILE: /run/secrets/db_name.txt
+      DB_HOST: ${DB_SWARM_HOST}
+      NG_HOST_FILE: /run/secrets/ng_host.txt
+      NG_PORT_FILE: /run/secrets/ng_port.txt
+      NG_AUTH_FILE: /run/secrets/ng_auth.txt
+
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        DB_USER=$$(cat /run/secrets/db_user.txt)
+        DB_PASS=$$(cat /run/secrets/db_pass.txt)
+        DB_NAME=$$(cat /run/secrets/db_name.txt)
+        export RDBMS_URL="postgresql://$${DB_USER}:$${DB_PASS}@$${DB_HOST}/$${DB_NAME}"
+        export BEARER_TOKEN=$$(cat /run/secrets/rh_auth.txt)
+        export OPTIMIZER_HOST=$$(cat /run/secrets/ng_host.txt)
+        export OPTIMIZER_PORT=$$(cat /run/secrets/ng_port.txt)
+        export OPTIMIZER_AUTH=$$(cat /run/secrets/ng_auth.txt)
+        uvicorn main:app
+
+    deploy:
+      mode: global
+
+      placement:
+        constraints:
+          - node.labels.rh.env.${RH_ENV} == true
+          - node.labels.rh.service.api == true
+
+      labels:
+        # Enable Service discovery
+        - "traefik.enable=true"
+
+        # Define the Traefik router rule
+        - "traefik.http.routers.rhapi.rule=Host(`${API_PUBLIC_HOST}`)"
+
+        # Service hint
+        - "traefik.http.services.rhapi.loadbalancer.server.port=80"
