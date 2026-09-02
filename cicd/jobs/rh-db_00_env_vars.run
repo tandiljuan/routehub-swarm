@@ -1,0 +1,50 @@
+#!/bin/bash -ex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Validate Environment
+
+REPO_ENV=$([[ "${REPO_BRANCH}" =~ ^(master|main)$ ]] && echo 'env/prd' || echo "${REPO_BRANCH}")
+REPO_ENV=$(echo "${REPO_ENV}" | sed -En 's#^env/(.*)$#\1#p')
+
+if [[ -z "${REPO_ENV}" ]]; then
+    _=">> UNSUPPORTED ENVIRONMENT (branch '${REPO_BRANCH}')"
+    exit 1
+fi
+
+# --------------------------------------
+# Save Environment Variables
+
+ENV_FILE="/tmp/${DISPATCH_ID}/.env"
+
+docker_min_version="26"
+docker_cli_version="$(docker version --format '{{.Client.Version}}')"
+lowest_version=$(printf "${docker_cli_version}\n${docker_min_version}" | sort -V | head -n1)
+argument_detach=$([ "${lowest_version}" = "${docker_min_version}" ] && echo '--detach=false --quiet' || echo '')
+
+cat <<EOF >> $ENV_FILE
+REPO_ENV=${REPO_ENV}
+REPO_LOCAL=tmp-clone.git
+VCS_HOST=soft.repo.si.internal
+VCS_NETWORK=si_repo
+VCS_SSH_PORT=23231
+RH_DB_HOST=postgresql.db.${REPO_ENV}.rh.internal
+RH_DB_IMAGE=postgres:18-alpine
+RH_DB_STACK_NAME=rh_${REPO_ENV}_db
+RH_DB_STACK_NET=rh_${REPO_ENV}_db
+RH_DB_MIGRATION_SERVICE=rh_${REPO_ENV}_db_migration_atlas
+RH_DB_MIGRATION_STACK_NAME=rh_${REPO_ENV}_db_migration
+STACK_DEPLOY_ARG_DETACH=${argument_detach}
+STACK_FILES_PATH=/var/lib/laminar/cfg/stack
+WORKSPACE_CONTAINER=workspace_db_cnt_${DISPATCH_ID}
+WORKSPACE_VOLUME=workspace_db_vol_${DISPATCH_ID}
+EOF
+
+# --------------------------------------
+# Load (test) Environment Variables
+
+set -a
+source $ENV_FILE
+set +a
+
+printenv | sort
