@@ -1,0 +1,66 @@
+#!/bin/bash -Eex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Load Environment Variables
+
+set -a
+source "/tmp/${DISPATCH_ID}/.env"
+set +a
+
+printenv | sort
+
+# --------------------------------------
+# Error Handling & Cleanup
+
+cleanup() {
+    local code=$?
+    _=">> CLEANING UP..."
+    # Remove container, volume and stack
+    [[ -n $(docker ps -qf "name=${WORKSPACE_CONTAINER}") ]] \
+        && docker rm -f "${WORKSPACE_CONTAINER}" || true
+    [[ $code -ne 0 && -n $(docker volume ls -qf "name=${WORKSPACE_VOLUME}") ]] \
+        && docker volume rm "${WORKSPACE_VOLUME}" || true
+}
+
+die() {
+    local code=$?
+    _=">> ERROR: (LINE ${1} | ERROR CODE ${code})"
+    exit $code
+}
+
+trap 'cleanup' EXIT
+trap 'die $LINENO' ERR
+
+# --------------------------------------
+
+# Create shared volume
+docker volume create "${WORKSPACE_VOLUME}"
+
+# Run workspace container
+docker run --rm -d \
+    --name "${WORKSPACE_CONTAINER}" \
+    --network "${VCS_NETWORK}" \
+    --volume "${WORKSPACE_VOLUME}:/build" \
+    --workdir "/build" \
+    routehub/cicd-tools \
+    /bin/sh -c 'sleep infinity'
+
+# Copy guest key to workspace container
+docker cp $SOFT_SERVE_GUEST_KEY "${WORKSPACE_CONTAINER}:/tmp/guest_key"
+
+# Execute script to clone repository
+docker exec -i $WORKSPACE_CONTAINER /bin/sh -eu -c "$(cat <<EOF
+chmod 600 /tmp/guest_key
+git clone \
+    --config core.sshCommand="ssh -q -p ${VCS_SSH_PORT} -i /tmp/guest_key -o StrictHostKeyChecking=no" \
+    --single-branch \
+    --branch "${REPO_BRANCH}" \
+    --depth=1 \
+    "${VCS_HOST}:${REPO_NAME}" \
+    "${REPO_LOCAL}"
+mkdir "${REPO_ARCHIVE}"
+git -C "${REPO_LOCAL}" archive --format=tar HEAD | tar -xf - -C "${REPO_ARCHIVE}"
+ln -s "${REPO_ARCHIVE}" "${REPO_COMMIT}"
+EOF
+)"

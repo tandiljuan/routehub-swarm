@@ -1,0 +1,102 @@
+#!/bin/bash -Eex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Load Environment Variables
+
+set -a
+source "/tmp/${DISPATCH_ID}/.env"
+set +a
+
+printenv | sort
+
+# --------------------------------------
+# Error Handling & Cleanup
+
+cleanup() {
+    local code=$?
+    _=">> CLEANING UP..."
+    # Remove source code
+    rm -rf "${REPO_ARCHIVE}"
+    # Remove container and volume
+    [[ -n $(docker ps -qf "name=${WORKSPACE_CONTAINER}") ]] \
+        && docker rm -f "${WORKSPACE_CONTAINER}" || true
+    [[ -n $(docker volume ls -qf "name=${WORKSPACE_VOLUME}") ]] \
+        && docker volume rm "${WORKSPACE_VOLUME}" || true
+}
+
+die() {
+    local code=$?
+    _=">> ERROR: (LINE ${1} | ERROR CODE ${code})"
+    exit $code
+}
+
+trap 'cleanup' EXIT
+trap 'die $LINENO' ERR
+
+# --------------------------------------
+
+# Run workspace container
+docker run --rm -d \
+    --name "${WORKSPACE_CONTAINER}" \
+    --network "${VCS_NETWORK}" \
+    --volume "${WORKSPACE_VOLUME}:/build" \
+    --workdir "/build" \
+    routehub/cicd-tools \
+    /bin/sh -c 'sleep infinity'
+
+# Copy source code from workspace container
+docker cp "${WORKSPACE_CONTAINER}:/build/${REPO_ARCHIVE}" .
+
+ALL_IMG_NAME="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+TMP_TAG_NAME="tmp${DISPATCH_ID}"
+
+# Build RouteHub REST API (FastAPI) container image
+DOCKER_BUILDKIT=1 \
+docker build \
+    --force-rm \
+    --memory 500m \
+    --file "${REPO_ARCHIVE}/Dockerfile" \
+    --tag "${ALL_IMG_NAME}:${TMP_TAG_NAME}" \
+    --label "org.routehub.sha=${REPO_COMMIT}" \
+    --label "org.routehub.env=${REPO_ENV}" \
+    --label "org.routehub.ts=$(date +%s)" \
+    --target runtime \
+    "${REPO_ARCHIVE}"
+
+# List of image tags
+TAGS="${IMAGE_TAG_ENV} ${IMAGE_TAG_SHA}"
+
+# Add 'latest' tag only if in master branch
+if [[ "${REPO_BRANCH}" =~ ^(master|main)$ ]]; then
+    TAGS="${TAGS} latest"
+fi
+
+# Apply all the tags from the list
+for tag in $TAGS; do
+    docker rmi "${ALL_IMG_NAME}:${tag}" || true
+    docker image tag "${ALL_IMG_NAME}:${TMP_TAG_NAME}" "${ALL_IMG_NAME}:${tag}"
+    docker push "${ALL_IMG_NAME}:${tag}"
+done
+
+# Append temporal tag to the list
+TAGS="${TAGS} ${TMP_TAG_NAME}"
+
+# Set positional parameters from the tag list
+set -- $TAGS
+
+# Discard the first positional parameter (environment tag)
+shift
+
+# Remove local tags (from positional parameters)
+for tag do
+    docker rmi "${ALL_IMG_NAME}:${tag}"
+done
+
+# Get list of IDs of dangling images
+DANGLING=$(docker image ls --filter=reference="${ALL_IMG_NAME}" --filter 'dangling=true' --format '{{.ID}}')
+
+# Remove dangling images
+for dang_id in $DANGLING; do
+    docker rmi $dang_id
+done

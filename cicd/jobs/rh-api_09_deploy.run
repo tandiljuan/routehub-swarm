@@ -1,0 +1,49 @@
+#!/bin/bash -Eex
+# vim: set filetype=bash:
+
+# --------------------------------------
+# Load Environment Variables
+
+set -a
+source "/tmp/${DISPATCH_ID}/.env"
+set +a
+
+printenv | sort
+
+# --------------------------------------
+# Error Handling & Cleanup
+
+cleanup() {
+    local code=$?
+    _=">> CLEANING UP..."
+}
+
+die() {
+    local code=$?
+    _=">> ERROR: (LINE ${1} | ERROR CODE ${code})"
+    exit $code
+}
+
+trap 'cleanup' EXIT
+trap 'die $LINENO' ERR
+
+# --------------------------------------
+# Deploy RouteHub API Swarm Stack
+
+RH_ENV=$REPO_ENV \
+SECRET_API_AUTH=rh_${REPO_ENV}_api_auth \
+SECRET_POSTGRES_DB=rh_${REPO_ENV}_db_name \
+SECRET_POSTGRES_USER=rh_${REPO_ENV}_db_user \
+SECRET_POSTGRES_PASS=rh_${REPO_ENV}_db_pass \
+SECRET_ENGINE_HOST=rh_${REPO_ENV}_engine_host \
+SECRET_ENGINE_PORT=rh_${REPO_ENV}_engine_port \
+SECRET_ENGINE_AUTH=rh_${REPO_ENV}_engine_auth \
+API_IMAGE_URI="${IMAGE_NAME}:${IMAGE_TAG_SHA}" \
+API_PUBLIC_HOST=api.${REPO_ENV}.rh.com \
+DB_SWARM_HOST=db.${REPO_ENV}.rh.internal \
+DB_SWARM_NETWORK=$RH_DB_NET \
+HTTP_PROXY_SWARM_NETWORK=si_proxy \
+docker stack deploy \
+    $STACK_DEPLOY_ARG_DETACH \
+    --compose-file $STACK_FILES_PATH/rh_api.yaml \
+    $RH_API_STACK_NAME
