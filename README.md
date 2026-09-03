@@ -96,3 +96,25 @@ The following command copies the application's Swarm configuration files to the 
 ```bash
 docker cp ./stack $LAMINAR_CONTAINER_ID:/var/lib/laminar/cfg/
 ```
+
+## Swarm Labels
+
+Apply the following label(s) to the nodes where you want each environment to run. You can use one or more nodes per environment and set one or more environments on each node.
+
+Replace the `REPLACE_WITH_NODE_NAME` placeholder with the name of the node where you want to set the label, and `REPLACE_WITH_ENVIRONMENT` with the environment name(s) you'll use (for example, `prd`).
+
+```bash
+docker node update --label-add rh.env.REPLACE_WITH_ENVIRONMENT=true REPLACE_WITH_NODE_NAME
+```
+
+The following command sets the label on the nodes that will run the REST API. You can use multiple nodes, as long as each also has the environment label set; eligible nodes are selected by matching both labels (environment and service).
+
+```bash
+docker node update --label-add rh.service.api=true REPLACE_WITH_NODE_NAME
+```
+
+The following command defines where the database will run. The database runs as a single replica, so configure this label on exactly one node to pin the service there. Otherwise, Swarm may schedule the database on a different eligible node, resulting in unexpected behavior or data availability issues.
+
+```bash
+docker node update --label-add rh.service.db.REPLACE_WITH_ENVIRONMENT=true REPLACE_WITH_NODE_NAME
+```
