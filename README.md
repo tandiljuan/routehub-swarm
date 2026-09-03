@@ -47,3 +47,30 @@ Remove the temporary local image.
 ```bash
 docker rmi localhost:5000/routehub/cicd-tools
 ```
+
+### Atlas
+
+This section builds the container image containing the [Atlas](https://github.com/ariga/atlas) database migration tool.
+
+```bash
+DOCKER_BUILDKIT=1 \
+docker build \
+    --force-rm \
+    --memory 500m \
+    --file ./cicd/Containerfile.atlas \
+    --tag localhost:5000/routehub/atlas \
+    --target rh-atlas \
+    ./cicd/
+```
+
+Push the image to the local registry.
+
+```bash
+docker push localhost:5000/routehub/atlas
+```
+
+Remove the temporary local image.
+
+```bash
+docker rmi localhost:5000/routehub/atlas
+```
