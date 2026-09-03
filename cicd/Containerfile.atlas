@@ -1,0 +1,15 @@
+FROM tandiljuan/atlas:v1.0.0 AS atlas
+
+# --------------------------------------
+
+FROM alpine AS rh-atlas
+
+WORKDIR /atlas
+
+COPY --from=atlas /usr/bin/atlas /usr/bin/
+
+RUN echo ">>> Starting Alpine packages installation..." \
+    && apk update \
+    && apk add --no-cache \
+        wget \
+    && echo ">>> Alpine packages installation completed."
