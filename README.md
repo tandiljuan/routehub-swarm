@@ -170,3 +170,54 @@ Once connected, list the available tables.
 ```psql
 your_db_name=# \dt
 ```
+
+## REST API
+
+The CI/CD system is responsible for pulling the code from the latest push, building the container image and deploying it to the Swarm cluster.
+
+Create a repository in **soft serve**.
+
+```bash
+ssh soft repo create rh-api
+```
+
+Add the self-hosted git server as the remote repository in your local [routehub-fastapi](https://github.com/tandiljuan/routehub-fastapi) repo.
+
+```bash
+git remote add soft soft:rh-api.git
+```
+
+Configure the repository to send webhooks on push.
+
+```bash
+ssh soft repo webhook create rh-api "http://webhook.cicd.si.internal/laminar" -c json -e push
+```
+
+Next, set the secrets required by the service. Make sure to set them for the right environment (here, `tst` for the test environment) and update the placeholders with your own values.
+
+```bash
+echo 'your_api_auth' | docker secret create rh_tst_api_auth -
+echo 'your_engine_host' | docker secret create rh_tst_engine_host -
+echo 'your_engine_port' | docker secret create rh_tst_engine_port -
+echo 'your_engine_auth' | docker secret create rh_tst_engine_auth -
+```
+
+Continuing the test environment example, create the `env/tst` branch in your local code repository. After committing the changes you want to deploy, push the branch to soft serve to trigger the deployment process.
+
+```bash
+git push -f -u soft env/tst
+```
+
+Check the deployment status in Laminar's dashboard. Once it completes successfully, use the following command to send a request to the REST API. The `RH_API_IP` and `RH_API_PORT` values depend on the reverse proxy configuration; see the **sis** documentation for how these are assigned.
+
+```bash
+RH_API_IP='127.0.0.1'; \
+RH_API_HOST='api.tst.rh.com'; \
+RH_API_PORT='51080'; \
+RH_API_AUTH='your_api_auth'; \
+curl -w "\n" --verbose \
+  --resolve "${RH_API_HOST}:${RH_API_PORT}:${RH_API_IP}" \
+  --header "Authorization: ${RH_API_AUTH}" \
+  --header 'Accept: application/json' \
+  "http://${RH_API_HOST}:${RH_API_PORT}/vehicles"
+```
