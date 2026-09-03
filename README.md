@@ -74,3 +74,25 @@ Remove the temporary local image.
 ```bash
 docker rmi localhost:5000/routehub/atlas
 ```
+
+## CI/CD Set Up
+
+This section covers copying the scripts and configuration files the CI/CD system needs to build the applications and run the services.
+
+Get the container ID of the Laminar instance where the files will be copied.
+
+```bash
+LAMINAR_CONTAINER_ID=$(docker ps | grep si_cicd_laminar | cut -d' ' -f1)
+```
+
+The following command copies the application's CI/CD job scripts into the container running Laminar.
+
+```bash
+docker cp ./cicd/jobs/. $LAMINAR_CONTAINER_ID:/var/lib/laminar/cfg/jobs/
+```
+
+The following command copies the application's Swarm configuration files to the same container.
+
+```bash
+docker cp ./stack $LAMINAR_CONTAINER_ID:/var/lib/laminar/cfg/
+```
