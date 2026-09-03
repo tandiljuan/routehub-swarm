@@ -1,0 +1,60 @@
+version: "3.8"
+
+networks:
+  rh_database:
+    external: true
+    name: ${NETWORK_DATABASE}
+
+secrets:
+  rh_postgres_user:
+    external: true
+    name: ${SECRET_POSTGRES_USER}
+  rh_postgres_pass:
+    external: true
+    name: ${SECRET_POSTGRES_PASS}
+  rh_postgres_db:
+    external: true
+    name: ${SECRET_POSTGRES_DB}
+
+volumes:
+  postgresql:
+
+services:
+
+  postgresql:
+
+    image: postgres:18-alpine
+
+    networks:
+      rh_database:
+        aliases:
+          - db.${RH_ENV}.rh.internal
+          - postgresql.db.${RH_ENV}.rh.internal
+
+    volumes:
+      - postgresql:/var/lib/postgresql
+
+    secrets:
+      - source: rh_postgres_user
+        target: db_user.txt
+      - source: rh_postgres_pass
+        target: db_pass.txt
+      - source: rh_postgres_db
+        target: db_name.txt
+
+    environment:
+      POSTGRES_USER_FILE: /run/secrets/db_user.txt
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_pass.txt
+      POSTGRES_DB_FILE: /run/secrets/db_name.txt
+
+    deploy:
+      mode: replicated
+      replicas: 1
+
+      placement:
+        constraints:
+          - node.labels.rh.service.db.${RH_ENV} == true
+
+      labels:
+        # Disable service discovery
+        - "traefik.enable=false"

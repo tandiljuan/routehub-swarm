@@ -118,3 +118,55 @@ The following command defines where the database will run. The database runs as 
 ```bash
 docker node update --label-add rh.service.db.REPLACE_WITH_ENVIRONMENT=true REPLACE_WITH_NODE_NAME
 ```
+
+## Database
+
+The CI/CD system is responsible for the database deployment and migrations.
+
+The first step is to create a repository in **soft serve**, our self-hosted git server.
+
+```bash
+ssh soft repo create rh-db
+```
+
+Add `soft` as a remote repository in your local [routehub-dbschem](https://github.com/tandiljuan/routehub-dbschem) repo.
+
+```bash
+git remote add soft soft:rh-db.git
+```
+
+Configure the repository to trigger the Laminar webhook on every push.
+
+```bash
+ssh soft repo webhook create rh-db "http://webhook.cicd.si.internal/laminar" -c json -e push
+```
+
+To deploy the service, you must set the following three secrets per environment. The example below uses the _test_ environment (indicated by `tst` in the secret names); adjust the environment as needed and replace the `your_db_...` placeholders with actual values.
+
+```bash
+echo 'your_db_name' | docker secret create rh_tst_db_name -
+echo 'your_db_user' | docker secret create rh_tst_db_user -
+echo 'your_db_pass' | docker secret create rh_tst_db_pass -
+```
+
+To deploy to the _test_ environment, create the `env/tst` branch in your code repository, following the project convention. Pushing this branch to the self-hosted repository, as shown below, triggers the deployment process.
+
+```bash
+git push -f -u soft env/tst
+```
+
+You can monitor the deployment progress in Laminar's dashboard (refer to the **sis** documentation for details on accessing the dashboard). Once it completes successfully, use the following command to connect to the database.
+
+```bash
+docker run -it --rm \
+--name tmp_db_test \
+--network rh_tst_db \
+--entrypoint psql \
+postgres:18-alpine postgresql://your_db_user:your_db_pass@db.tst.rh.internal/your_db_name
+```
+
+Once connected, list the available tables.
+
+```psql
+your_db_name=# \dt
+```

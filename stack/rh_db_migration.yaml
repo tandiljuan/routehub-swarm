@@ -1,0 +1,80 @@
+version: "3.8"
+
+networks:
+  rh_database:
+    external: true
+    name: ${DB_NETWORK}
+
+secrets:
+  rh_postgres_user:
+    external: true
+    name: ${DB_USER_SECRET}
+  rh_postgres_pass:
+    external: true
+    name: ${DB_PASS_SECRET}
+  rh_postgres_db:
+    external: true
+    name: ${DB_NAME_SECRET}
+
+services:
+
+  atlas:
+
+    image: routehub/atlas
+
+    networks:
+      rh_database:
+
+    secrets:
+      - source: rh_postgres_user
+        target: db_user.txt
+      - source: rh_postgres_pass
+        target: db_pass.txt
+      - source: rh_postgres_db
+        target: db_name.txt
+
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        WEBDAV_HOST=${WEBDAV_CONTAINER}
+        DB_HOST=${DB_HOST}
+        DB_PORT=${DB_PORT}
+        DB_NAME=$$(cat /run/secrets/db_name.txt)
+        DB_USER=$$(cat /run/secrets/db_user.txt)
+        DB_PASS=$$(cat /run/secrets/db_pass.txt)
+        # Get migrations
+        rm -rf migrations
+        wget "http://$${WEBDAV_HOST}/migrations" \
+          --quiet \
+          --recursive \
+          --no-host-directories \
+          --reject "index.html*" \
+          --execute robots=off \
+          || true
+        ls -1 migrations/
+        # Test migrations
+        atlas migrate apply \
+          --url "postgres://$${DB_USER}:$${DB_PASS}@$${DB_HOST}/$${DB_NAME}?sslmode=disable" \
+          --dry-run
+        # Apply migrations
+        atlas migrate apply \
+          --url "postgres://$${DB_USER}:$${DB_PASS}@$${DB_HOST}/$${DB_NAME}?sslmode=disable"
+
+    deploy:
+      mode: replicated
+      replicas: 1
+
+      restart_policy:
+        condition: none
+
+      placement:
+        constraints:
+          - node.labels.rh.service.db.${RH_ENV} == true
+
+      labels:
+        # Disable service discovery
+        - "traefik.enable=false"
+        # A dynamic definition to allow redeployment
+        - "run.id=${RUN_ID}"
