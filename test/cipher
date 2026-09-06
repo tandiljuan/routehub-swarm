@@ -1,0 +1,101 @@
+#!/bin/sh
+
+set -eu
+
+usage() {
+    echo "Usage:" >&2
+    echo "  $0 enc FILE.env" >&2
+    echo "  $0 dec [-i IDENTITY_FILE] FILE.age" >&2
+    exit 2
+}
+
+die() {
+    echo ">> ERROR: $*" >&2
+    exit 1
+}
+
+encrypt() {
+    env_file=$1
+    rcp_file=${env_file%.env}.rcp
+
+    [ -f "$env_file" ] || die "file not found: $env_file"
+    [ -f "$rcp_file" ] || die "recipient file not found: $rcp_file"
+
+    while IFS= read -r line; do
+        case $line in
+            ''|'#'*)
+                echo $line
+                continue
+                ;;
+        esac
+
+        key=${line%%=*}
+        value=${line#*=}
+
+        # Trim leading/trailing whitespace from key
+        key=$(printf '%s\n' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+        # Encrypt value
+        enc="$(echo "$value" | rage --recipients-file $rcp_file | base64 -w0)"
+
+        printf '%s=%s\n' "$key" "$enc"
+    done < $env_file
+}
+
+decrypt() {
+    idt_file=${AGE_IDENTITY:-}
+
+    while getopts "i:" opt; do
+        case $opt in
+            i) idt_file=$OPTARG ;;
+            *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+
+    [ $# -eq 1 ] || usage
+
+    age_file=$1
+    env_file=${age_file%.age}.env
+
+    [ -f "$age_file" ] || die "file not found: $age_file"
+    [ -f "$idt_file" ] || die "identity required (-i IDENTITY_FILE or AGE_IDENTITY)"
+
+    while IFS= read -r line; do
+        case $line in
+            ''|'#'*)
+                echo $line
+                continue
+                ;;
+        esac
+
+        key=${line%%=*}
+        value=${line#*=}
+
+        # Trim leading/trailing whitespace from key
+        key=$(printf '%s\n' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+        # Decrypt value
+        dec="$(echo "$value" | base64 -d | rage --decrypt --identity $idt_file)"
+
+        printf '%s=%s\n' "$key" "$dec"
+    done < $age_file
+}
+
+[ $# -ge 1 ] || usage
+
+command=$1
+shift
+
+case $command in
+    enc)
+        [ $# -eq 1 ] || usage
+        encrypt "$1"
+        ;;
+    dec)
+        decrypt "$@"
+        ;;
+    *)
+        usage
+        ;;
+esac
